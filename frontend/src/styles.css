@@ -1,0 +1,125 @@
+:root {
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --text: #1c1f24;
+  --muted: #6b7280;
+  --border: #e3e6eb;
+  --accent: #3b5bdb;
+  --good: #1f9d55;
+  --mid: #e0a400;
+  --bad: #d64545;
+  --none: #a0a6b0;
+  --radius: 10px;
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14161a;
+    --surface: #1d2026;
+    --text: #e8eaed;
+    --muted: #9aa0a9;
+    --border: #2d313a;
+    --accent: #7b93ff;
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); line-height: 1.5; }
+a { color: inherit; text-decoration: none; }
+h1, h3, h4 { margin: 0 0 8px; line-height: 1.25; }
+p { margin: 0 0 8px; }
+
+.container { max-width: 1200px; margin: 0 auto; padding: 0 16px 48px; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+.state { padding: 48px 0; text-align: center; color: var(--muted); }
+.state--error { color: var(--bad); }
+
+/* --- шапка --- */
+.topbar { background: var(--surface); border-bottom: 1px solid var(--border); margin-bottom: 24px; }
+.topbar__inner { display: flex; align-items: baseline; gap: 16px; padding-top: 14px; padding-bottom: 14px; flex-wrap: wrap; }
+.logo { font-weight: 800; font-size: 20px; }
+.logo span { color: var(--accent); }
+.topbar__hint { color: var(--muted); font-size: 14px; }
+
+/* --- фильтры --- */
+.filters { display: grid; grid-template-columns: 1fr 220px 280px; gap: 12px; margin-bottom: 12px; }
+.input {
+  height: 40px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); font: inherit;
+}
+.input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+@media (max-width: 760px) { .filters { grid-template-columns: 1fr; } }
+
+/* --- сетка карточек --- */
+.grid { list-style: none; padding: 0; margin: 12px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 16px; transition: opacity .15s; }
+.grid--loading { opacity: .5; }
+.card {
+  display: flex; height: 100%; background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; transition: transform .15s, box-shadow .15s;
+}
+.card:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(0, 0, 0, .08); }
+.card .cover { width: 120px; flex-shrink: 0; aspect-ratio: 3 / 4; align-self: flex-start; }
+.card__body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.card__title { font-size: 16px; }
+
+.cover { object-fit: cover; background: var(--border); display: block; }
+.cover--empty { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; }
+.cover--large { width: 240px; aspect-ratio: 3 / 4; border-radius: var(--radius); }
+.cover--small { width: 100%; aspect-ratio: 3 / 4; border-radius: 8px; }
+
+/* --- оценки --- */
+.chips { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 3px 4px 3px 8px; border: 1px solid var(--border); border-radius: 999px; }
+.chip__name { margin-right: 2px; }
+.score { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 22px; padding: 0 5px; font-weight: 700; font-size: 12px; color: #fff; }
+.score--meta { border-radius: 5px; }
+.score--user { border-radius: 999px; }
+.score--good { background: var(--good); }
+.score--mid { background: var(--mid); color: #1c1f24; }
+.score--bad { background: var(--bad); }
+.score--none { background: var(--none); }
+.scores .score { min-width: 40px; height: 28px; font-size: 14px; }
+
+/* --- пагинация --- */
+.pager { display: flex; justify-content: center; align-items: center; gap: 16px; margin-top: 24px; }
+.btn { height: 38px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.btn:disabled { opacity: .4; cursor: default; }
+.btn:not(:disabled):hover { border-color: var(--accent); }
+
+/* --- карточка игры --- */
+.back { display: inline-block; color: var(--accent); margin-bottom: 16px; }
+.game__hero { display: grid; grid-template-columns: 240px 1fr; gap: 24px; margin-bottom: 16px; }
+.game__hero h1 { font-size: 30px; }
+@media (max-width: 760px) { .game__hero { grid-template-columns: 1fr; } .cover--large { width: 160px; } }
+
+.meta { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 12px; }
+.meta dt { color: var(--muted); }
+.meta dd { margin: 0; }
+
+.tags { list-style: none; padding: 0; margin: 0 0 16px; display: flex; flex-wrap: wrap; gap: 6px; }
+.tags li { font-size: 12px; padding: 2px 10px; border-radius: 999px; background: var(--border); }
+
+.scores { border-collapse: collapse; min-width: 360px; max-width: 100%; }
+.scores th, .scores td { text-align: left; padding: 8px 16px 8px 0; border-bottom: 1px solid var(--border); }
+.scores th { color: var(--muted); font-weight: 500; font-size: 13px; }
+
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px; margin-bottom: 16px; }
+.description { white-space: pre-line; }
+.video { position: relative; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: #000; }
+.video iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+
+.summaries { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.summaries .panel { margin-bottom: 8px; }
+@media (max-width: 760px) { .summaries { grid-template-columns: 1fr; } }
+.likes { color: var(--good); margin-top: 12px; }
+.dislikes { color: var(--bad); margin-top: 12px; }
+.list { margin: 0; padding-left: 20px; }
+.list li { margin-bottom: 4px; }
+
+.similar { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 14px; }
+.similar a { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 600; }
+.similar a:hover span { color: var(--accent); }

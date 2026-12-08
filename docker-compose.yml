@@ -1,0 +1,40 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-games}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-games}
+      POSTGRES_DB: ${POSTGRES_DB:-games}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5433:5432"  # только с этой машины; 5433 — чтобы не конфликтовать с локальным Postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  app:
+    build: .
+    env_file: .env
+    environment:
+      TZ: Europe/Moscow
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"  # API и Swagger: http://localhost:8000/docs (только с этой машины)
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    depends_on:
+      - app
+    ports:
+      - "${WEB_PORT:-8080}:80"  # веб-интерфейс: http://localhost:8080 (на сервере WEB_PORT=80)
+    restart: unless-stopped
+
+volumes:
+  pgdata:
