@@ -1,13 +1,17 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter, Link, Route, Routes } from "react-router-dom";
+import { BrowserRouter, HashRouter, Link, Route, Routes } from "react-router-dom";
+import { STATIC } from "./api";
 import { GamesList } from "./pages/GamesList";
 import { GamePage } from "./pages/GamePage";
 import "./styles.css";
 
+// GitHub Pages не умеет отдавать index.html на любой путь, поэтому там адреса вида /#/games/slug.
+const Router = STATIC ? HashRouter : BrowserRouter;
+
 function App() {
   return (
-    <BrowserRouter>
+    <Router>
       <header className="topbar">
         <div className="container topbar__inner">
           <Link to="/" className="logo">
@@ -23,7 +27,7 @@ function App() {
           <Route path="*" element={<p className="state">Страница не найдена</p>} />
         </Routes>
       </main>
-    </BrowserRouter>
+    </Router>
   );
 }
 

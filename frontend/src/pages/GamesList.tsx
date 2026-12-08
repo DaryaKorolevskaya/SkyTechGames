@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, type GamesPage, type PlatformOption } from "../api";
+import { api, type DataMeta, type GamesPage, type PlatformOption } from "../api";
 import { Cover, PlatformChips, formatDate } from "../components";
 
 const SORTS = [
@@ -33,8 +33,11 @@ export function GamesList() {
     setParams(next);
   };
 
+  const [meta, setMeta] = useState<DataMeta | null>(null);
+
   useEffect(() => {
     api.platforms().then(setPlatforms).catch(() => setPlatforms([]));
+    api.meta().then(setMeta); // только в статической сборке: когда обновлены данные
   }, []);
 
   // Поиск с задержкой, чтобы не дёргать API на каждую букву.
@@ -84,7 +87,12 @@ export function GamesList() {
         </select>
       </section>
 
-      {data && <p className="muted">Найдено игр: {data.total}</p>}
+      {data && (
+        <p className="muted">
+          Найдено игр: {data.total}
+          {meta && <> · данные обновлены {formatDate(meta.updated_at, true)} (МСК)</>}
+        </p>
+      )}
       {error && <p className="state state--error">{error}</p>}
       {loading && !data && <p className="state">Загрузка…</p>}
       {data && data.items.length === 0 && (

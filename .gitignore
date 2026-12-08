@@ -5,3 +5,6 @@ __pycache__/
 .pytest_cache/
 node_modules/
 dist/
+*.tsbuildinfo
+frontend/public/data/
+.claude/

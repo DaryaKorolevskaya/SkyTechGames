@@ -98,11 +98,8 @@ async def games(
     return GamesPageOut(items=[GameShortOut(**_short(g)) for g in res.items], total=res.total, page=page, per_page=per_page)
 
 
-@router.get("/games/{slug}", response_model=GameOut)
-async def game(slug: str, session: AsyncSession = Depends(get_session)):
-    g, similar = await catalog.get_game(session, slug)
-    if g is None:
-        raise HTTPException(404, "Игра не найдена")
+def build_game_out(g: Game, similar: list[Game]) -> GameOut:
+    """Полная карточка игры. Используется и API, и статическим экспортом."""
     scores = {x["id"]: x["score"] for x in g.similar or []}
     return GameOut(
         **_short(g),
@@ -115,6 +112,14 @@ async def game(slug: str, session: AsyncSession = Depends(get_session)):
         last_crawled_at=g.last_crawled_at,
         similar=[SimilarOut(slug=s.slug, title=s.title, cover_url=s.cover_url, score=scores[s.id]) for s in similar],
     )
+
+
+@router.get("/games/{slug}", response_model=GameOut)
+async def game(slug: str, session: AsyncSession = Depends(get_session)):
+    g, similar = await catalog.get_game(session, slug)
+    if g is None:
+        raise HTTPException(404, "Игра не найдена")
+    return build_game_out(g, similar)
 
 
 @router.get("/platforms")
