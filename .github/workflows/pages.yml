@@ -49,7 +49,6 @@ jobs:
           --health-interval 5s --health-timeout 3s --health-retries 10
     env:
       DATABASE_URL: postgresql+asyncpg://games:games@localhost:5432/games
-      PG: ${{ job.services.postgres.id }}
       DO_CRAWL: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.crawl) }}
     steps:
       - uses: actions/checkout@v4
@@ -58,7 +57,7 @@ jobs:
         run: |
           if git fetch --depth=1 origin data; then
             git show FETCH_HEAD:db.sql.gz > /tmp/db.sql.gz
-            gunzip -c /tmp/db.sql.gz | docker exec -i "$PG" psql -q -U games -d games -v ON_ERROR_STOP=1
+            gunzip -c /tmp/db.sql.gz | docker exec -i "${{ job.services.postgres.id }}" psql -q -o /dev/null -U games -d games -v ON_ERROR_STOP=1
             echo "База восстановлена"
           else
             echo "Ветки data ещё нет — начинаем с пустой базы"
@@ -84,7 +83,7 @@ jobs:
         if: env.DO_CRAWL == 'true'
         run: |
           mkdir -p /tmp/data && cd /tmp/data
-          docker exec "$PG" pg_dump -U games -d games --no-owner | gzip -9 > db.sql.gz
+          docker exec "${{ job.services.postgres.id }}" pg_dump -U games -d games --no-owner | gzip -9 > db.sql.gz
           git init -q -b data
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
