@@ -7,9 +7,10 @@
 import asyncio
 import logging
 import re
-import time as systime
+import time
+from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timezone
+from datetime import date
 
 import httpx
 from youtube_transcript_api import (
@@ -27,8 +28,6 @@ from youtube_transcript_api.proxies import GenericProxyConfig
 log = logging.getLogger(__name__)
 
 API_URL = "https://www.googleapis.com/youtube/v3"
-SEARCH_COST = 100
-VIDEOS_COST = 1
 
 # YouTube случайно отвечает на часть анонимных запросов проверкой «Sign in to confirm you're not a bot»
 # (библиотека поднимает RequestBlocked / IpBlocked). Локально так отклоняется около трети запросов,
@@ -66,7 +65,7 @@ class Video:
 
 @dataclass
 class Transcript:
-    status: str  # ok | disabled | not_found | blocked | unavailable | error
+    status: str  # ok | missing | blocked | error
     language: str | None = None
     is_generated: bool | None = None
     segments: list[tuple[float, str]] = field(default_factory=list)  # (секунда начала, текст)
@@ -111,6 +110,9 @@ class YouTubeClient:
     def __init__(self, api_key: str, timeout: float = 30, transcript_proxy: str | None = None):
         self.api_key = api_key
         self.timeout = timeout
+        # для мониторинга: searches, api_errors, transcripts_ok | _missing | _blocked | _error,
+        # transcript_retries (повторы после проверки «вы не бот»)
+        self.stats: Counter = Counter()
         self._http = httpx.AsyncClient(base_url=API_URL, timeout=timeout)
         proxy = GenericProxyConfig(http_url=transcript_proxy, https_url=transcript_proxy) if transcript_proxy else None
         self._transcripts = YouTubeTranscriptApi(proxy_config=proxy)
@@ -124,6 +126,7 @@ class YouTubeClient:
         if resp.status_code == 403 and "quota" in resp.text.lower():
             raise YouTubeQuotaExceeded("Исчерпана суточная квота YouTube Data API")
         if resp.status_code >= 400:
+            self.stats["api_errors"] += 1
             raise YouTubeError(f"YouTube API {resp.status_code}: {resp.text[:300]}")
         return resp.json()
 
@@ -138,9 +141,8 @@ class YouTubeClient:
             "maxResults": max_results,
         }
         if published_after:
-            params["publishedAfter"] = datetime.combine(published_after, time.min, timezone.utc).isoformat().replace(
-                "+00:00", "Z"
-            )
+            params["publishedAfter"] = f"{published_after.isoformat()}T00:00:00Z"
+        self.stats["searches"] += 1
         payload = await self._get("/search", params)
         return [it["id"]["videoId"] for it in payload.get("items") or [] if it.get("id", {}).get("videoId")]
 
@@ -161,6 +163,7 @@ class YouTubeClient:
             )
         except TimeoutError:
             log.warning("Таймаут получения субтитров %s", video_id)
+            self.stats["transcripts_error"] += 1
             return Transcript(status="error", error="timeout")
 
     def _transcript_sync(self, video_id: str, preferred: list[str]) -> Transcript:
@@ -168,7 +171,9 @@ class YouTubeClient:
             result = self._transcript_attempt(video_id, preferred)
             if result.status != "blocked" or attempt == TRANSCRIPT_ATTEMPTS:
                 break
-            systime.sleep(TRANSCRIPT_RETRY_DELAY_SEC * 2 ** (attempt - 1))
+            self.stats["transcript_retries"] += 1
+            time.sleep(TRANSCRIPT_RETRY_DELAY_SEC * 2 ** (attempt - 1))
+        self.stats[f"transcripts_{result.status}"] += 1
         if result.status == "blocked":
             log.warning("YouTube заблокировал получение субтитров для %s: %s", video_id, result.error)
         return result
@@ -177,7 +182,7 @@ class YouTubeClient:
         try:
             available = list(self._transcripts.list(video_id))
             if not available:
-                return Transcript(status="not_found")
+                return Transcript(status="missing")
             order = [_lang_base(x) for x in preferred if x]
 
             def rank(t) -> tuple[int, bool]:
@@ -192,14 +197,10 @@ class YouTubeClient:
                 is_generated=fetched.is_generated,
                 segments=[(s.start, s.text) for s in fetched.snippets],
             )
-        except TranscriptsDisabled:
-            return Transcript(status="disabled")
-        except NoTranscriptFound:
-            return Transcript(status="not_found")
         except (IpBlocked, RequestBlocked) as e:
             return Transcript(status="blocked", error=type(e).__name__)
-        except (VideoUnavailable, AgeRestricted) as e:
-            return Transcript(status="unavailable", error=type(e).__name__)
+        except (TranscriptsDisabled, NoTranscriptFound, VideoUnavailable, AgeRestricted):
+            return Transcript(status="missing")
         except CouldNotRetrieveTranscript as e:
             return Transcript(status="error", error=f"{type(e).__name__}: {str(e)[:200]}")
 

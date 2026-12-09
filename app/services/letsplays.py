@@ -34,10 +34,21 @@ from app.core.prompts import (
     letsplay_summary_user,
 )
 from app.db import Game, YouTubeUsage
-from app.integration.youtube import Video, YouTubeClient, YouTubeError, YouTubeQuotaExceeded
+from app.integration.youtube import Video, YouTubeClient, YouTubeQuotaExceeded
+from app.services.monitor import Monitor
 from app.services.transcripts import clean_transcript, estimate_tokens, split_to_chunks
 
 log = logging.getLogger(__name__)
+
+_STATUS_TEXT = {
+    "ok": "заключение готово",
+    "not_found": "летсплей не найден",
+    "no_transcript": "нет субтитров",
+    "transcript_blocked": "YouTube заблокировал субтитры",
+    "transcript_error": "ошибка получения субтитров",
+    "llm_error": "ошибка LLM",
+    "search_error": "ошибка поиска",
+}
 
 QUOTA_TZ = ZoneInfo("America/Los_Angeles")
 RETRY_STATUSES = ("transcript_blocked", "transcript_error", "llm_error", "search_error")
@@ -133,6 +144,7 @@ class LetsplayService:
         self.yt = yt
         self.llm = llm
         self.s = settings
+        self._monitor: Monitor | None = None  # монитор текущего обхода (только на время run_batch)
 
     @property
     def enabled(self) -> bool:
@@ -156,27 +168,58 @@ class LetsplayService:
 
     # -------------------------------------------------- пакетная обработка
 
-    async def run_batch(self) -> dict:
+    async def run_batch(self, monitor: Monitor | None = None) -> dict:
         """Обрабатывает до LETSPLAY_GAMES_PER_RUN игр, которым нужен (новый) поиск летсплея."""
         stats = {"processed": 0, "found": 0, "summarized": 0, "skipped_quota": False}
         if not self.enabled:
             return stats
-        for game_id in await self._games_to_check():
-            if not await self._take_search_quota():
-                stats["skipped_quota"] = True
-                log.info("Летсплеи: суточный лимит поисков YouTube исчерпан")
-                break
-            try:
-                letsplay = await self.process_game(game_id)
-            except YouTubeQuotaExceeded:
-                stats["skipped_quota"] = True
-                log.warning("Летсплеи: YouTube сообщил об исчерпании квоты")
-                break
-            stats["processed"] += 1
-            stats["found"] += letsplay.get("video") is not None
-            stats["summarized"] += letsplay.get("status") == "ok"
+        self._monitor = monitor
+        try:
+            games = await self._games_to_check()
+            if monitor:
+                monitor.stage_start("letsplays", len(games))
+            for game_id in games:
+                if not await self._take_search_quota():
+                    stats["skipped_quota"] = True
+                    log.info("Летсплеи: суточный лимит поисков YouTube исчерпан")
+                    self._event("Летсплеи: суточный лимит поисков YouTube исчерпан", "warning")
+                    break
+                try:
+                    letsplay = await self.process_game(game_id)
+                except YouTubeQuotaExceeded:
+                    stats["skipped_quota"] = True
+                    log.warning("Летсплеи: YouTube сообщил об исчерпании квоты")
+                    self._event("Летсплеи: YouTube сообщил об исчерпании квоты", "warning")
+                    break
+                stats["processed"] += 1
+                stats["found"] += letsplay.get("video") is not None
+                stats["summarized"] += letsplay.get("status") == "ok"
+                if monitor:
+                    monitor.count(f"letsplay_{letsplay['status']}")
+                    failed = letsplay["status"] in ("llm_error", "transcript_error", "search_error")
+                    monitor.stage_advance(
+                        "letsplays", monitor.run.stages["letsplays"].current or str(game_id), ok=not failed, error=letsplay["status"]
+                    )
+            if monitor:
+                if stats["skipped_quota"]:  # квота кончилась — остальные игры перенесены, а не провалены
+                    stage = monitor.run.stages["letsplays"]
+                    stage.total = stage.done
+                monitor.stage_finish("letsplays")
+        finally:
+            self._monitor = None
         log.info("Летсплеи: %s", stats)
         return stats
+
+    def _step(self, detail: str | None, current: str | None = None) -> None:
+        if self._monitor:
+            if current is not None:
+                self._monitor.stage_current("letsplays", current, detail)
+            else:
+                self._monitor.stage_detail("letsplays", detail)
+
+    def _event(self, text: str, level: str = "info") -> None:
+        if self._monitor:
+            self._monitor.event(text, level)
 
     async def _games_to_check(self) -> list[int]:
         now = datetime.now(timezone.utc)
@@ -221,6 +264,7 @@ class LetsplayService:
             title, developer, release = game.title, game.developer, game.release_date
             previous = game.letsplay or {}
 
+        self._step("поиск на YouTube", current=title)
         letsplay = await self._find_and_summarize(title, developer, release, previous)
 
         async with self.session_factory() as session:
@@ -229,6 +273,8 @@ class LetsplayService:
             game.letsplay_checked_at = datetime.now(timezone.utc)
             await session.commit()
         log.info("Летсплей %s: %s", title, letsplay["status"])
+        self._event(f"Летсплей «{title}»: {_STATUS_TEXT.get(letsplay['status'], letsplay['status'])}",
+                    "info" if letsplay["status"] in ("ok", "not_found") else "warning")
         return letsplay
 
     async def _find_and_summarize(self, title: str, developer: str | None, release, previous: dict) -> dict:
@@ -238,7 +284,7 @@ class LetsplayService:
             candidates = rank_candidates(await self.yt.videos(ids), title, developer)
         except YouTubeQuotaExceeded:
             raise
-        except (YouTubeError, Exception) as e:  # сеть, формат ответа и т.п.
+        except Exception as e:  # сеть, формат ответа и т.п.
             return {"status": "search_error", "video": None, "summary": None, "error": str(e)[:300]}
 
         if not candidates:
@@ -251,6 +297,7 @@ class LetsplayService:
 
         blocked = failed = False
         for video in candidates[: self.s.letsplay_candidates_for_transcript]:
+            self._step(f"расшифровка: «{video.title[:60]}»")
             try:
                 transcript = await self.yt.transcript(video.id, [video.audio_language or "", "en", "ru"])
             except Exception as e:  # библиотека неофициальная — страхуемся от любых сбоев
@@ -271,11 +318,10 @@ class LetsplayService:
                 "minutes": round(min(transcript.segments[-1][0] / 60, self.s.letsplay_transcript_max_minutes))
                 if transcript.segments
                 else 0,
-                "chars_raw": sum(len(t) for _, t in transcript.segments),
-                "chars_clean": len(text),
             }
             if estimate_tokens(text) < 50:
                 continue  # почти пустая расшифровка (например, без речи)
+            self._step("LLM: заключение")
             try:
                 summary, chunks = await self.summarize(title, video, text)
             except LLMError as e:
@@ -291,7 +337,6 @@ class LetsplayService:
                 "video": _video_dict(video),
                 "summary": summary.model_dump(),
                 "transcript": {**info, "chunks": chunks},
-                "is_most_viewed": video.id == candidates[0].id,
             }
 
         # Ни у одного из первых роликов нет расшифровки — показываем самый популярный без заключения.
@@ -316,9 +361,11 @@ class LetsplayService:
         chunks = _limit_chunks(split_to_chunks(text, budget), self.s.letsplay_max_chunks)
         notes: list[str] = []
         for i, chunk in enumerate(chunks, 1):
+            self._step(f"LLM: заметки, часть {i} из {len(chunks)}")
             notes += await self._notes(game_title, video, chunk, i, len(chunks))
         if not notes:
             return LetsplaySummary(summary="Блогер почти не высказывает мнений об игре.", verdict="unclear"), len(chunks)
+        self._step("LLM: итоговое заключение")
         return await self._final(game_title, video, _fit_notes(notes, budget), from_notes=True), len(chunks)
 
     async def _notes(self, game_title: str, video: Video, chunk: str, part: int, total: int, depth: int = 0) -> list[str]:

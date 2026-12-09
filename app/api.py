@@ -1,8 +1,9 @@
-"""JSON API. Веб-интерфейс (шаблоны) появится следующим шагом и будет использовать те же сервисы."""
+"""JSON API для веб-интерфейса: каталог игр, ручной запуск обхода и мониторинг."""
 
 import asyncio
 import secrets
-from datetime import date, datetime
+from datetime import date, datetime, time
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel
@@ -10,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db import Game
-from app.services import catalog
+from app.services import catalog, monitor
 from app.services.catalog import SortBy
 
 router = APIRouter(prefix="/api")
@@ -143,25 +144,39 @@ async def crawl_run(request: Request, x_admin_token: str | None = Header(None)):
     crawler = request.app.state.crawler
     if crawler.is_running:
         raise HTTPException(409, "Обход уже выполняется")
-    request.app.state.background.add(task := asyncio.create_task(crawler.run()))
+    request.app.state.background.add(task := asyncio.create_task(crawler.run("manual")))
     task.add_done_callback(request.app.state.background.discard)
     return {"status": "started"}
 
 
-@router.get("/crawl/status")
-async def crawl_status(request: Request):
-    crawler = request.app.state.crawler
-    r = crawler.last_result
+# ---------------------------------------------------------------- мониторинг
+
+
+@router.get("/monitor")
+async def monitor_state(request: Request, session: AsyncSession = Depends(get_session)):
+    """Живое состояние обхода, расписание, лимиты и история запусков — для страницы мониторинга."""
+    settings = get_settings()
+    scheduler = getattr(request.app.state, "scheduler", None)
+    job = scheduler.get_job("crawl") if scheduler and scheduler.running else None
     return {
-        "running": crawler.is_running,
-        "last": None
-        if r is None
-        else {
-            "started_at": r.started_at,
-            "finished_at": r.finished_at,
-            "picked": len(r.picked),
-            "processed": len(r.processed),
-            "failed": r.failed,
-            "error": r.error,
+        "live": request.app.state.monitor.snapshot(),
+        "schedule": {
+            "enabled": job is not None,
+            "interval_minutes": settings.crawl_interval_minutes,
+            "next_run_at": job.next_run_time if job else None,
         },
+        **await monitor_data(session),
     }
+
+
+async def monitor_data(session: AsyncSession) -> dict:
+    """Данные мониторинга из БД. Общие для API и статической выгрузки (GitHub Pages)."""
+    settings = get_settings()
+    tz = ZoneInfo(settings.timezone)
+    day_start = datetime.combine(datetime.now(tz).date(), time.min, tzinfo=tz)
+    return {
+        "coverage": await monitor.coverage(session, day_start),
+        "youtube_quota": await monitor.youtube_quota(session, settings.youtube_daily_search_limit),
+        "runs": await monitor.history(session),
+    }
+

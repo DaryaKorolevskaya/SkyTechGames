@@ -3,6 +3,20 @@ import { Link, useParams } from "react-router-dom";
 import { api, type Game, type ReviewSummary } from "../api";
 import { Cover, Score, formatDate } from "../components";
 
+/** Список «что нравится» или «что не нравится»; пустой — короткая заглушка. */
+function Points({ title, items, kind, empty }: { title: string; items: string[]; kind: "likes" | "dislikes"; empty: string }) {
+  return (
+    <>
+      <h4 className={kind}>{title}</h4>
+      {items.length ? (
+        <ul className="list">{items.map((x, i) => <li key={i}>{x}</li>)}</ul>
+      ) : (
+        <p className="muted small">{empty}</p>
+      )}
+    </>
+  );
+}
+
 function SummaryBlock({ title, summary }: { title: string; summary: ReviewSummary | null }) {
   return (
     <section className="panel">
@@ -12,18 +26,8 @@ function SummaryBlock({ title, summary }: { title: string; summary: ReviewSummar
       ) : (
         <>
           {summary.summary && <p>{summary.summary}</p>}
-          <h4 className="likes">Нравится</h4>
-          {summary.likes.length ? (
-            <ul className="list">{summary.likes.map((x, i) => <li key={i}>{x}</li>)}</ul>
-          ) : (
-            <p className="muted small">—</p>
-          )}
-          <h4 className="dislikes">Не нравится</h4>
-          {summary.dislikes.length ? (
-            <ul className="list">{summary.dislikes.map((x, i) => <li key={i}>{x}</li>)}</ul>
-          ) : (
-            <p className="muted small">Серьёзных претензий нет</p>
-          )}
+          <Points title="Нравится" items={summary.likes} kind="likes" empty="—" />
+          <Points title="Не нравится" items={summary.dislikes} kind="dislikes" empty="Серьёзных претензий нет" />
         </>
       )}
     </section>
@@ -40,7 +44,7 @@ const VERDICT: Record<string, { text: string; tone: string }> = {
 function LetsplayBlock({ letsplay }: { letsplay: Game["letsplay"] }) {
   if (!letsplay || !letsplay.video) return null; // ролик не искали или не нашли — блок не показываем
   const { video, summary } = letsplay;
-  const verdict = summary ? VERDICT[summary.verdict] ?? VERDICT.unclear : null;
+  const verdict = VERDICT[summary?.verdict ?? "unclear"] ?? VERDICT.unclear;
   return (
     <section className="panel">
       <h3>Летсплей</h3>
@@ -55,24 +59,14 @@ function LetsplayBlock({ letsplay }: { letsplay: Game["letsplay"] }) {
       </div>
       {summary && (
         <div className="letsplay__summary">
-          {verdict && <span className={`badge badge--${verdict.tone}`}>{verdict.text}</span>}
+          <span className={`badge badge--${verdict.tone}`}>{verdict.text}</span>
           {summary.summary && <p>{summary.summary}</p>}
           <div className="summaries">
             <div>
-              <h4 className="likes">Хвалит</h4>
-              {summary.likes.length ? (
-                <ul className="list">{summary.likes.map((x, i) => <li key={i}>{x}</li>)}</ul>
-              ) : (
-                <p className="muted small">—</p>
-              )}
+              <Points title="Хвалит" items={summary.likes} kind="likes" empty="—" />
             </div>
             <div>
-              <h4 className="dislikes">Ругает</h4>
-              {summary.dislikes.length ? (
-                <ul className="list">{summary.dislikes.map((x, i) => <li key={i}>{x}</li>)}</ul>
-              ) : (
-                <p className="muted small">Серьёзных претензий нет</p>
-              )}
+              <Points title="Ругает" items={summary.dislikes} kind="dislikes" empty="Серьёзных претензий нет" />
             </div>
           </div>
           {letsplay.transcript && (

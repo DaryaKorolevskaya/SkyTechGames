@@ -6,6 +6,7 @@ Groq, OpenAI, OpenRouter, Together, DeepSeek, vLLM, Ollama и др. приним
 
 import asyncio
 import logging
+from collections import Counter
 from typing import TypeVar
 
 import httpx
@@ -50,6 +51,8 @@ class LLMClient:
             headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
             timeout=timeout,
         )
+        # для мониторинга: requests, tokens, rate_limited, too_large, errors
+        self.stats: Counter = Counter()
 
     async def chat(self, messages: list[dict], *, json_mode: bool = False, max_tokens: int | None = None) -> str:
         """Отправляет сообщения и возвращает текст ответа. Ретраит 429/5xx и сетевые ошибки."""
@@ -61,14 +64,17 @@ class LLMClient:
 
         last_error: Exception | None = None
         for attempt in range(1, self.max_retries + 1):
+            self.stats["requests"] += 1
             try:
                 resp = await self._http.post("/chat/completions", json=payload)
             except httpx.TransportError as e:
+                self.stats["errors"] += 1
                 last_error = e
                 await asyncio.sleep(2**attempt)
                 continue
 
             if resp.status_code in _RETRYABLE_STATUSES:
+                self.stats["rate_limited" if resp.status_code == 429 else "errors"] += 1
                 last_error = LLMError(f"HTTP {resp.status_code}: {resp.text[:300]}")
                 retry_after = resp.headers.get("retry-after")
                 delay = float(retry_after) if retry_after and retry_after.replace(".", "", 1).isdigit() else 2**attempt
@@ -78,12 +84,16 @@ class LLMClient:
             if resp.status_code == 413 or (
                 resp.status_code == 400 and any(m in resp.text.lower() for m in _TOO_LARGE_MARKERS)
             ):
+                self.stats["too_large"] += 1
                 raise LLMRequestTooLarge(f"HTTP {resp.status_code}: {resp.text[:300]}")
             if resp.status_code >= 400:
+                self.stats["errors"] += 1
                 raise LLMError(f"HTTP {resp.status_code}: {resp.text[:500]}")
 
             try:
-                content = resp.json()["choices"][0]["message"]["content"]
+                data = resp.json()
+                self.stats["tokens"] += int((data.get("usage") or {}).get("total_tokens") or 0)
+                content = data["choices"][0]["message"]["content"]
             except (KeyError, IndexError, ValueError) as e:
                 raise LLMError(f"Неожиданный формат ответа: {resp.text[:500]}") from e
             return content or ""

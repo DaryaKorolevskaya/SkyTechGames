@@ -100,6 +100,21 @@ class YouTubeUsage(Base):
     searches: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class CrawlRun(Base):
+    """Итоги одного обхода — для истории и графиков на странице мониторинга."""
+
+    __tablename__ = "crawl_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    trigger: Mapped[str] = mapped_column(String(20))  # schedule | manual | startup | actions
+    status: Mapped[str] = mapped_column(String(20))  # ok | partial | error
+    error: Mapped[str | None] = mapped_column(Text)
+    # {"stages": {...}, "counters": {...}, "sources": {"llm": {...}, ...}, "failed_items": {...}}
+    stats: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+
 # create_all не добавляет колонки в существующие таблицы. Пока нет Alembic,
 # новые колонки добавляются здесь идемпотентно.
 _ADD_COLUMNS = [

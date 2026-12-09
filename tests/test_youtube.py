@@ -25,7 +25,7 @@ class FlakyApi:
 
 
 def client(api, monkeypatch) -> YouTubeClient:
-    monkeypatch.setattr(youtube.systime, "sleep", lambda s: None)
+    monkeypatch.setattr(youtube.time, "sleep", lambda s: None)
     yt = YouTubeClient("key")
     yt._transcripts = api
     return yt

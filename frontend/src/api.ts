@@ -44,7 +44,6 @@ export interface Letsplay {
   video: LetsplayVideo | null;
   summary: { summary: string; likes: string[]; dislikes: string[]; verdict: "positive" | "mixed" | "negative" | "unclear" } | null;
   transcript?: { language: string | null; is_generated: boolean | null; minutes: number; chunks?: number } | null;
-  is_most_viewed?: boolean;
 }
 
 export interface Game extends GameShort {
@@ -86,6 +85,84 @@ export interface DataMeta {
   total: number;
 }
 
+// ------------------------------------------------------------------ мониторинг
+
+export type Counters = Record<string, number>;
+
+export interface MonitorStage {
+  key: string;
+  label: string;
+  status: "pending" | "running" | "done" | "skipped" | "error";
+  total: number;
+  done: number;
+  failed: number;
+  current: string | null;
+  detail: string | null;
+}
+
+export interface MonitorEvent {
+  at: string;
+  level: "info" | "warning" | "error";
+  text: string;
+}
+
+export interface LiveRun {
+  trigger: string;
+  status: "running" | "ok" | "partial" | "error";
+  started_at: string;
+  finished_at: string | null;
+  error: string | null;
+  stages: MonitorStage[];
+  counters: Counters;
+  sources: Record<string, Counters>;
+}
+
+export interface RunStats {
+  stages?: Record<string, { total: number; done: number; failed: number; status: string }>;
+  counters?: Counters;
+  sources?: Record<string, Counters>;
+  failed_items?: Record<string, string>;
+}
+
+export interface CrawlRun {
+  id: number;
+  started_at: string;
+  finished_at: string | null;
+  duration_sec: number | null;
+  trigger: string;
+  status: "ok" | "partial" | "error";
+  error: string | null;
+  stats: RunStats;
+}
+
+export interface Coverage {
+  games: number;
+  crawled_today: number;
+  critic_summary: number;
+  user_summary: number;
+  similar: number;
+  letsplay_checked: number;
+  letsplay_summary: number;
+  letsplay_statuses: Record<string, number>;
+}
+
+export interface MonitorData {
+  live: { running: boolean; run: LiveRun | null; events: MonitorEvent[] } | null; // null в статической версии
+  schedule: { enabled: boolean; interval_minutes: number; next_run_at: string | null } | null;
+  coverage: Coverage;
+  youtube_quota: { searches: number; limit: number };
+  runs: CrawlRun[];
+}
+
+/** Ручной запуск обхода. Если на сервере задан ADMIN_TOKEN, его нужно передать. */
+export async function runCrawl(token?: string): Promise<"started" | "running" | "forbidden"> {
+  const res = await fetch("/api/crawl/run", { method: "POST", headers: token ? { "X-Admin-Token": token } : {} });
+  if (res.status === 409) return "running";
+  if (res.status === 403) return "forbidden";
+  if (!res.ok) throw new Error(`Ошибка сервера (${res.status})`);
+  return "started";
+}
+
 /** Статическая сборка (GitHub Pages): данные берутся из JSON-файлов, а не из API. */
 export const STATIC = import.meta.env.VITE_STATIC === "true";
 const DATA_URL = `${import.meta.env.BASE_URL}data`;
@@ -108,6 +185,7 @@ const backendApi = {
   game: (slug: string) => get<Game>(`/api/games/${encodeURIComponent(slug)}`),
   platforms: () => get<PlatformOption[]>("/api/platforms"),
   meta: async (): Promise<DataMeta | null> => null,
+  monitor: () => get<MonitorData>("/api/monitor"),
 };
 
 // ------------------------------------------------------------------ статический режим
@@ -160,6 +238,7 @@ const staticApi = {
     return [...counts.values()].sort((a, b) => b.games - a.games);
   },
   meta: () => get<DataMeta>(`${DATA_URL}/meta.json`).catch(() => null),
+  monitor: () => get<MonitorData>(`${DATA_URL}/monitor.json`),
 };
 
 export const api = STATIC ? staticApi : backendApi;

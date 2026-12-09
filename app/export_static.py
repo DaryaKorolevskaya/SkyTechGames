@@ -6,6 +6,7 @@ python -m app.export_static --out frontend/public/data
   games.json         — краткая информация по всем играм (список, фильтр, поиск, сортировка в браузере)
   games/<slug>.json  — полная карточка игры (тот же формат, что GET /api/games/{slug})
   meta.json          — когда обновлено и сколько игр
+  monitor.json       — история обходов и покрытие данных (живого состояния в статической версии нет)
 """
 
 import argparse
@@ -17,7 +18,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from app.api import GameShortOut, _short, build_game_out
+from app.api import GameShortOut, _short, build_game_out, monitor_data
 from app.config import get_settings
 from app.db import Game, init_db, make_engine, make_session_factory
 
@@ -33,6 +34,7 @@ async def export(out: Path) -> int:
     await init_db(engine)
     async with make_session_factory(engine)() as session:
         games = (await session.scalars(select(Game).order_by(Game.id))).all()
+        monitoring = await monitor_data(session)
     await engine.dispose()
 
     by_id = {g.id: g for g in games}
@@ -43,6 +45,7 @@ async def export(out: Path) -> int:
     for g in games:
         similar = [by_id[x["id"]] for x in g.similar or [] if x["id"] in by_id]
         _write(out / "games" / f"{g.slug}.json", build_game_out(g, similar).model_dump(mode="json"))
+    _write(out / "monitor.json", {"live": None, "schedule": None, **monitoring})
     _write(out / "meta.json", {"updated_at": datetime.now(timezone.utc).isoformat(), "total": len(games)})
     return len(games)
 

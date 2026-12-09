@@ -6,6 +6,7 @@ devalue (плоский массив со ссылками по индексам
 страницы, которые загружает обычный браузер.
 """
 
+from collections import Counter
 import asyncio
 import json
 import logging
@@ -261,6 +262,7 @@ class MetacriticClient:
         )
         self._lock = asyncio.Lock()
         self._last_request = 0.0
+        self.stats: Counter = Counter()  # для мониторинга: requests, errors
 
     async def _get_payload(self, path: str, params: dict | None = None) -> dict:
         """GET страницы с паузой между запросами и ретраями, возвращает декодированный payload."""
@@ -269,6 +271,7 @@ class MetacriticClient:
                 wait = self.request_delay - (time.monotonic() - self._last_request)
                 if wait > 0:
                     await asyncio.sleep(wait)
+                self.stats["requests"] += 1
                 try:
                     resp = await self._http.get(path, params=params)
                 except httpx.TransportError as e:
@@ -281,6 +284,7 @@ class MetacriticClient:
             if resp is not None and resp.status_code == 404:
                 raise MetacriticError(f"404: {path}")
             error = error if resp is None else MetacriticError(f"HTTP {resp.status_code}: {path}")
+            self.stats["errors"] += 1
             log.warning("Metacritic %s, попытка %d: %s", path, attempt, error)
             await asyncio.sleep(2**attempt)
         raise MetacriticError(f"Не удалось загрузить {path}: {error}")

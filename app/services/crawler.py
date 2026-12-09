@@ -9,18 +9,19 @@
 
 import asyncio
 import logging
-from dataclasses import dataclass, field
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.config import Settings
-from app.core.llm import LLMError
+from app.core.llm import LLMError, get_llm_client
 from app.db import CrawlState, Game, GamePlatform
 from app.integration.metacritic import GameDetails, MetacriticClient
+from app.integration.youtube import YouTubeClient
 from app.services.letsplays import LetsplayService
+from app.services.monitor import Monitor, save_run
 from app.services.similarity import build_features, update_similar
 from app.services.summaries import Summarizer, reviews_hash
 
@@ -29,16 +30,11 @@ log = logging.getLogger(__name__)
 STAGE_NEW_RELEASES = "new_releases"
 STAGE_BROWSE = "browse"
 
-
-@dataclass
-class CrawlResult:
-    started_at: datetime
-    finished_at: datetime | None = None
-    picked: list[str] = field(default_factory=list)
-    processed: list[str] = field(default_factory=list)
-    failed: dict[str, str] = field(default_factory=dict)
-    error: str | None = None
-    letsplays: dict | None = None
+_OUTCOME_TEXT = {
+    "updated": "обработана, резюме отзывов обновлено",
+    "unchanged": "обработана, новых отзывов нет",
+    "failed": "обработана, но резюме получить не удалось",
+}
 
 
 class Crawler:
@@ -49,49 +45,78 @@ class Crawler:
         summarizer: Summarizer,
         settings: Settings,
         letsplays: LetsplayService | None = None,
+        monitor: Monitor | None = None,
     ):
         self.session_factory = session_factory
         self.mc = mc
         self.summarizer = summarizer
         self.settings = settings
         self.letsplays = letsplays
+        self.monitor = monitor or Monitor()
         self.tz = ZoneInfo(settings.timezone)
         self._lock = asyncio.Lock()  # один обход одновременно (планировщик + ручной запуск)
-        self.last_result: CrawlResult | None = None
 
     @property
     def is_running(self) -> bool:
         return self._lock.locked()
 
-    async def run(self) -> CrawlResult | None:
+    async def aclose(self) -> None:
+        clients = [self.mc, self.summarizer.llm] + ([self.letsplays.yt] if self.letsplays else [])
+        # закрываем все клиенты, даже если какой-то упал при закрытии
+        for res in await asyncio.gather(*(c.aclose() for c in clients), return_exceptions=True):
+            if isinstance(res, Exception):
+                log.warning("Ошибка при закрытии клиента: %s", res)
+
+    async def run(self, trigger: str = "schedule") -> dict | None:
+        """Один обход. trigger — кто запустил (schedule | manual | startup | actions).
+        Возвращает итоги (как в crawl_runs.stats) или None, если обход уже идёт."""
         if self._lock.locked():
             log.info("Обход уже идёт, пропускаем запуск")
             return None
         async with self._lock:
-            result = CrawlResult(started_at=datetime.now(self.tz))
-            self.last_result = result
+            mon = self.monitor
+            mon.start(trigger)
+            error = None
             try:
-                result.picked = await self._pick_slugs()
-                log.info("Обход: выбрано %d игр", len(result.picked))
-                for slug in result.picked:
+                mon.stage_start("pick", 1)
+                picked = await self._pick_slugs()
+                mon.stage_advance("pick", "выбор игр")
+                mon.stage_finish("pick")
+                mon.event(f"Выбрано игр: {len(picked)}")
+
+                mon.stage_start("games", len(picked))
+                for slug in picked:
+                    mon.stage_current("games", slug, "Metacritic: карточка и отзывы")
                     try:
-                        await self._process_game(slug)
-                        result.processed.append(slug)
+                        outcome = await self._process_game(slug)
                     except Exception as e:  # одна игра не должна ронять весь обход
                         log.exception("Ошибка обработки %s", slug)
-                        result.failed[slug] = str(e)[:500]
+                        mon.stage_advance("games", slug, ok=False, error=str(e))
+                        continue
+                    mon.count(f"summaries_{outcome}")
+                    mon.stage_advance("games", slug)
+                    mon.event(f"{slug}: {_OUTCOME_TEXT[outcome]}", "warning" if outcome == "failed" else "info")
+                mon.stage_finish("games")
             except Exception as e:
                 log.exception("Обход прерван")
-                result.error = str(e)[:500]
+                error = str(e)
+                mon.event(f"Обход прерван: {type(e).__name__}", "error")
             # Летсплеи — отдельным шагом: несколько игр за обход, в пределах квоты YouTube.
             if self.letsplays and self.letsplays.enabled:
                 try:
-                    result.letsplays = await self.letsplays.run_batch()
-                except Exception:
+                    await self.letsplays.run_batch(mon)
+                except Exception as e:
                     log.exception("Ошибка обработки летсплеев")
-            result.finished_at = datetime.now(self.tz)
-            log.info("Обход завершён: ок %d, ошибок %d", len(result.processed), len(result.failed))
-            return result
+                    mon.stage_finish("letsplays", "error")
+                    mon.event(f"Летсплеи: ошибка — {type(e).__name__}", "error")
+            summary = mon.finish(error)
+            try:
+                async with self.session_factory() as session:
+                    await save_run(session, mon)
+            except Exception:
+                log.exception("Не удалось сохранить итоги обхода")
+            log.info("Обход завершён (%s): %s", mon.run.status, summary["stages"])
+            return summary
 
     # ------------------------------------------------------------ выбор игр
 
@@ -144,7 +169,8 @@ class Crawler:
 
     # ------------------------------------------------------------ обработка игры
 
-    async def _process_game(self, slug: str) -> None:
+    async def _process_game(self, slug: str) -> str:
+        """Обрабатывает игру. Возвращает, что стало с резюме отзывов: updated | unchanged | failed."""
         details = await self.mc.get_game(slug)
         reviews = await self.mc.get_reviews(slug, self.settings.reviews_per_sentiment)
         new_hash = reviews_hash(reviews)
@@ -157,7 +183,10 @@ class Crawler:
             self._apply_details(game, details)
 
             needs_summary = game.reviews_hash != new_hash or game.summaries_updated_at is None
+            outcome = "unchanged"
             if needs_summary:
+                self.monitor.stage_detail("games", "LLM: резюме отзывов")
+                outcome = "failed"
                 try:
                     analysis = await self.summarizer.analyze(details, reviews)
                     game.critic_summary = analysis.critic.model_dump() if analysis.critic else None
@@ -165,6 +194,7 @@ class Crawler:
                     game.tags = analysis.tags
                     game.reviews_hash = new_hash
                     game.summaries_updated_at = datetime.now(self.tz)
+                    outcome = "updated"
                 except LLMError as e:
                     # данные игры сохраняем, резюме попробуем в следующий раз
                     log.warning("Не удалось получить резюме для %s: %s", slug, e)
@@ -175,9 +205,11 @@ class Crawler:
             game.last_crawled_at = datetime.now(self.tz)
             await session.flush()
 
+            self.monitor.stage_detail("games", "похожие игры")
             await update_similar(session, game, self.settings.similar_games_limit)
             await session.commit()
         log.info("Обработана игра %s", slug)
+        return outcome
 
     @staticmethod
     def _apply_details(game: Game, d: GameDetails) -> None:
@@ -203,3 +235,29 @@ def _upsert_platform(row: GamePlatform | None, slug: str, name: str, metascore, 
     row.metascore = metascore
     row.userscore = userscore
     return row
+
+
+def build_crawler(settings: Settings, session_factory: async_sessionmaker) -> Crawler:
+    """Собирает обход со всеми клиентами. Общая точка для веб-сервиса (main.py) и run_once.py."""
+    mc = MetacriticClient(
+        settings.mc_base_url,
+        settings.mc_user_agent,
+        settings.mc_request_delay_sec,
+        settings.mc_timeout_sec,
+        settings.mc_max_retries,
+    )
+    llm = get_llm_client(settings)
+    yt = YouTubeClient(settings.youtube_api_key, transcript_proxy=settings.youtube_transcript_proxy or None)
+    if not yt.enabled:
+        log.warning("YOUTUBE_API_KEY не задан — летсплеи искаться не будут")
+    if not settings.llm_api_key:
+        log.warning("LLM_API_KEY не задан — резюме отзывов генерироваться не будут")
+    return Crawler(
+        session_factory,
+        mc,
+        Summarizer(llm, settings.llm_max_review_chars),
+        settings,
+        LetsplayService(session_factory, yt, llm, settings),
+        Monitor({"metacritic": mc.stats, "llm": llm.stats, "youtube": yt.stats}),
+    )
+
