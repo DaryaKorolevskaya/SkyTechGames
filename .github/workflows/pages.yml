@@ -5,9 +5,10 @@
 # собираем React → публикуем на Pages.
 #
 # Нужно один раз настроить в репозитории:
-#   Settings → Secrets and variables → Actions → New repository secret: LLM_API_KEY
+#   Settings → Secrets and variables → Actions → New repository secret: LLM_API_KEY, YOUTUBE_API_KEY
 #   Settings → Pages → Source: GitHub Actions
-# Необязательно (Variables): LLM_BASE_URL, LLM_MODEL, CRAWL_BATCH_SIZE.
+# Необязательно: секрет YOUTUBE_TRANSCRIPT_PROXY;
+#   Variables: LLM_BASE_URL, LLM_MODEL, CRAWL_BATCH_SIZE, LLM_MAX_REQUEST_TOKENS.
 
 name: Crawl and deploy to GitHub Pages
 
@@ -77,6 +78,10 @@ jobs:
           LLM_BASE_URL: ${{ vars.LLM_BASE_URL || 'https://api.groq.com/openai/v1' }}
           LLM_MODEL: ${{ vars.LLM_MODEL || 'openai/gpt-oss-120b' }}
           CRAWL_BATCH_SIZE: ${{ vars.CRAWL_BATCH_SIZE || '20' }}
+          LLM_MAX_REQUEST_TOKENS: ${{ vars.LLM_MAX_REQUEST_TOKENS || '8000' }}
+          # Летсплеи: без ключа шаг пропускается. Прокси — если YouTube блокирует субтитры для IP GitHub.
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          YOUTUBE_TRANSCRIPT_PROXY: ${{ secrets.YOUTUBE_TRANSCRIPT_PROXY }}
         run: python -m app.run_once
 
       - name: Сохранить базу в ветку data

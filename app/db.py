@@ -49,6 +49,11 @@ class Game(Base):
     # [{"id": 12, "score": 0.73}, ...] — топ похожих игр, по убыванию score
     similar: Mapped[list[dict]] = mapped_column(JSONB, default=list)
 
+    # Самый популярный летсплей на YouTube и заключение по нему:
+    # {"status", "video": {...}, "summary": {"summary", "likes", "dislikes", "verdict"}, "transcript": {...}}
+    letsplay: Mapped[dict | None] = mapped_column(JSONB)
+    letsplay_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
     max_metascore: Mapped[int | None] = mapped_column(Integer)  # для сортировки списка
     last_crawled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -86,6 +91,23 @@ class CrawlState(Base):
     browse_page: Mapped[int] = mapped_column(Integer, default=1)
 
 
+class YouTubeUsage(Base):
+    """Сколько поисков YouTube сделано за сутки (сутки квоты — по тихоокеанскому времени)."""
+
+    __tablename__ = "youtube_usage"
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    searches: Mapped[int] = mapped_column(Integer, default=0)
+
+
+# create_all не добавляет колонки в существующие таблицы. Пока нет Alembic,
+# новые колонки добавляются здесь идемпотентно.
+_ADD_COLUMNS = [
+    "ALTER TABLE games ADD COLUMN IF NOT EXISTS letsplay JSONB",
+    "ALTER TABLE games ADD COLUMN IF NOT EXISTS letsplay_checked_at TIMESTAMPTZ",
+]
+
+
 def make_engine(database_url: str) -> AsyncEngine:
     return create_async_engine(database_url, pool_pre_ping=True)
 
@@ -99,3 +121,5 @@ async def init_db(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
         await conn.run_sync(Base.metadata.create_all)
+        for statement in _ADD_COLUMNS:
+            await conn.execute(text(statement))

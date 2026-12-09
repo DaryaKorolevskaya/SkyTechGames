@@ -42,6 +42,20 @@ class Settings(BaseSettings):
     llm_timeout_sec: float = 60
     llm_max_retries: int = 3
     llm_max_review_chars: int = 500  # обрезка текста одного отзыва в промпте
+    # Лимиты для длинных текстов (расшифровки летсплеев). Запрос = промпт + текст + ответ.
+    llm_context_window: int = 131072  # контекстное окно модели
+    llm_max_request_tokens: int = 8000  # лимит на один запрос у провайдера (бесплатный Groq: 8000 TPM)
+    llm_max_output_tokens: int = 2000  # резерв под ответ (max_tokens)
+
+    # --- YouTube: летсплеи ---
+    youtube_api_key: str = ""  # YouTube Data API v3; пусто — летсплеи не ищутся
+    youtube_transcript_proxy: str = ""  # прокси для субтитров, если YouTube блокирует IP сервера
+    youtube_daily_search_limit: int = 90  # квота 10 000 ед./сутки, поиск = 100 ед.
+    letsplay_games_per_run: int = 4  # игр за один обход (90 поисков / 24 часа ≈ 4)
+    letsplay_recheck_days: int = 7  # через сколько дней искать ролик заново
+    letsplay_candidates_for_transcript: int = 3  # сколько роликов пробовать, если у первого нет субтитров
+    letsplay_transcript_max_minutes: int = 60  # сколько минут ролика брать для заключения
+    letsplay_max_chunks: int = 6  # максимум частей расшифровки (запросов к LLM на заметки)
 
 
 @lru_cache

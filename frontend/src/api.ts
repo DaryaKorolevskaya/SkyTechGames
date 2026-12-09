@@ -28,6 +28,25 @@ export interface SimilarGame {
   score: number;
 }
 
+export interface LetsplayVideo {
+  id: string;
+  url: string;
+  embed_url: string;
+  title: string;
+  channel: string;
+  views: number;
+  duration_sec: number;
+  published_at: string | null;
+}
+
+export interface Letsplay {
+  status: "ok" | "not_found" | "no_transcript" | "transcript_blocked" | "transcript_error" | "llm_error" | "search_error";
+  video: LetsplayVideo | null;
+  summary: { summary: string; likes: string[]; dislikes: string[]; verdict: "positive" | "mixed" | "negative" | "unclear" } | null;
+  transcript?: { language: string | null; is_generated: boolean | null; minutes: number; chunks?: number } | null;
+  is_most_viewed?: boolean;
+}
+
 export interface Game extends GameShort {
   description: string | null;
   video_url: string | null;
@@ -37,6 +56,8 @@ export interface Game extends GameShort {
   summaries_updated_at: string | null;
   last_crawled_at: string | null;
   similar: SimilarGame[];
+  letsplay?: Letsplay | null;
+  letsplay_checked_at?: string | null;
 }
 
 export interface GamesPage {

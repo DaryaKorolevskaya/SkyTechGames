@@ -11,7 +11,9 @@ from app.config import get_settings
 from app.core.llm import get_llm_client
 from app.db import init_db, make_engine, make_session_factory
 from app.integration.metacritic import MetacriticClient
+from app.integration.youtube import YouTubeClient
 from app.services.crawler import Crawler
+from app.services.letsplays import LetsplayService
 from app.services.summaries import Summarizer
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -33,7 +35,11 @@ async def lifespan(app: FastAPI):
         settings.mc_max_retries,
     )
     llm = get_llm_client(settings)
-    crawler = Crawler(session_factory, mc, Summarizer(llm, settings.llm_max_review_chars), settings)
+    yt = YouTubeClient(settings.youtube_api_key, transcript_proxy=settings.youtube_transcript_proxy or None)
+    letsplays = LetsplayService(session_factory, yt, llm, settings)
+    crawler = Crawler(session_factory, mc, Summarizer(llm, settings.llm_max_review_chars), settings, letsplays)
+    if not yt.enabled:
+        log.warning("YOUTUBE_API_KEY не задан — летсплеи искаться не будут")
 
     app.state.session_factory = session_factory
     app.state.crawler = crawler
@@ -60,6 +66,7 @@ async def lifespan(app: FastAPI):
     if scheduler.running:
         scheduler.shutdown(wait=False)
     await mc.aclose()
+    await yt.aclose()
     await llm.aclose()
     await engine.dispose()
 

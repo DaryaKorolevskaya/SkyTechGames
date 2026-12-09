@@ -30,6 +30,63 @@ function SummaryBlock({ title, summary }: { title: string; summary: ReviewSummar
   );
 }
 
+const VERDICT: Record<string, { text: string; tone: string }> = {
+  positive: { text: "Блогеру понравилось", tone: "good" },
+  mixed: { text: "Смешанные впечатления", tone: "mid" },
+  negative: { text: "Блогеру не понравилось", tone: "bad" },
+  unclear: { text: "Мнение не ясно", tone: "none" },
+};
+
+function LetsplayBlock({ letsplay }: { letsplay: Game["letsplay"] }) {
+  if (!letsplay || !letsplay.video) return null; // ролик не искали или не нашли — блок не показываем
+  const { video, summary } = letsplay;
+  const verdict = summary ? VERDICT[summary.verdict] ?? VERDICT.unclear : null;
+  return (
+    <section className="panel">
+      <h3>Летсплей</h3>
+      <p className="muted small">
+        <a href={video.url} target="_blank" rel="noreferrer" className="link">
+          {video.title}
+        </a>{" "}
+        · {video.channel} · {video.views.toLocaleString("ru-RU")} просмотров
+      </p>
+      <div className="video">
+        <iframe src={video.embed_url} title={video.title} allowFullScreen allow="fullscreen; picture-in-picture" />
+      </div>
+      {summary && (
+        <div className="letsplay__summary">
+          {verdict && <span className={`badge badge--${verdict.tone}`}>{verdict.text}</span>}
+          {summary.summary && <p>{summary.summary}</p>}
+          <div className="summaries">
+            <div>
+              <h4 className="likes">Хвалит</h4>
+              {summary.likes.length ? (
+                <ul className="list">{summary.likes.map((x, i) => <li key={i}>{x}</li>)}</ul>
+              ) : (
+                <p className="muted small">—</p>
+              )}
+            </div>
+            <div>
+              <h4 className="dislikes">Ругает</h4>
+              {summary.dislikes.length ? (
+                <ul className="list">{summary.dislikes.map((x, i) => <li key={i}>{x}</li>)}</ul>
+              ) : (
+                <p className="muted small">Серьёзных претензий нет</p>
+              )}
+            </div>
+          </div>
+          {letsplay.transcript && (
+            <p className="muted small">
+              Заключение составлено по расшифровке первых {letsplay.transcript.minutes} мин ролика
+              {letsplay.transcript.is_generated ? " (автоматические субтитры)" : ""}.
+            </p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function GamePage() {
   const { slug = "" } = useParams();
   const [game, setGame] = useState<Game | null>(null);
@@ -113,6 +170,8 @@ export function GamePage() {
       {game.summaries_updated_at && (
         <p className="muted small">Резюме обновлено {formatDate(game.summaries_updated_at, true)} (МСК)</p>
       )}
+
+      <LetsplayBlock letsplay={game.letsplay} />
 
       <section className="panel">
         <h3>Похожие игры</h3>

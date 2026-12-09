@@ -20,6 +20,7 @@ from app.config import Settings
 from app.core.llm import LLMError
 from app.db import CrawlState, Game, GamePlatform
 from app.integration.metacritic import GameDetails, MetacriticClient
+from app.services.letsplays import LetsplayService
 from app.services.similarity import build_features, update_similar
 from app.services.summaries import Summarizer, reviews_hash
 
@@ -37,6 +38,7 @@ class CrawlResult:
     processed: list[str] = field(default_factory=list)
     failed: dict[str, str] = field(default_factory=dict)
     error: str | None = None
+    letsplays: dict | None = None
 
 
 class Crawler:
@@ -46,11 +48,13 @@ class Crawler:
         mc: MetacriticClient,
         summarizer: Summarizer,
         settings: Settings,
+        letsplays: LetsplayService | None = None,
     ):
         self.session_factory = session_factory
         self.mc = mc
         self.summarizer = summarizer
         self.settings = settings
+        self.letsplays = letsplays
         self.tz = ZoneInfo(settings.timezone)
         self._lock = asyncio.Lock()  # один обход одновременно (планировщик + ручной запуск)
         self.last_result: CrawlResult | None = None
@@ -79,6 +83,12 @@ class Crawler:
             except Exception as e:
                 log.exception("Обход прерван")
                 result.error = str(e)[:500]
+            # Летсплеи — отдельным шагом: несколько игр за обход, в пределах квоты YouTube.
+            if self.letsplays and self.letsplays.enabled:
+                try:
+                    result.letsplays = await self.letsplays.run_batch()
+                except Exception:
+                    log.exception("Ошибка обработки летсплеев")
             result.finished_at = datetime.now(self.tz)
             log.info("Обход завершён: ок %d, ошибок %d", len(result.processed), len(result.failed))
             return result

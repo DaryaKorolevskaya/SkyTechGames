@@ -56,6 +56,8 @@ class GameOut(GameShortOut):
     user_summary: dict | None
     summaries_updated_at: datetime | None
     last_crawled_at: datetime | None
+    letsplay: dict | None = None
+    letsplay_checked_at: datetime | None = None
     similar: list[SimilarOut]
 
 
@@ -110,6 +112,9 @@ def build_game_out(g: Game, similar: list[Game]) -> GameOut:
         user_summary=g.user_summary,
         summaries_updated_at=g.summaries_updated_at,
         last_crawled_at=g.last_crawled_at,
+        # внутренние подробности ошибок наружу не отдаём
+        letsplay={k: v for k, v in g.letsplay.items() if k != "error"} if g.letsplay else None,
+        letsplay_checked_at=g.letsplay_checked_at,
         similar=[SimilarOut(slug=s.slug, title=s.title, cover_url=s.cover_url, score=scores[s.id]) for s in similar],
     )
 
